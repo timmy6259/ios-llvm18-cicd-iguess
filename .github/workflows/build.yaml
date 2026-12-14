@@ -1,0 +1,62 @@
+name: Build LLVM 18 (Clang + LLD) for Rootless iOS
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    runs-on: macos-15
+    steps:
+      - name: Install build tools
+        run: |
+          brew install ninja ldid llvm@18
+
+      - name: Download LLVM 18.1.8 source
+        run: |
+          curl -fL https://github.com/llvm/llvm-project/releases/download/llvmorg-18.1.8/llvm-project-18.1.8.src.tar.xz -o llvm.tar.xz
+          tar -xf llvm.tar.xz
+          mv llvm-project-18.1.8.src llvm-src
+
+      - name: Configure & Cross-Compile for arm64-apple-ios
+        run: |
+          SDK_PATH=$(xcrun --sdk iphoneos --show-sdk-path)
+          HOST_LLVM=$(brew --prefix llvm@18)/bin
+
+          cmake -S llvm-src/llvm -B build-ios -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_SYSROOT="$SDK_PATH" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_INSTALL_PREFIX=/var/jb/usr/local \
+            -DLLVM_HOST_TRIPLE=arm64-apple-ios15.0 \
+            -DLLVM_TARGETS_TO_BUILD="AArch64" \
+            -DLLVM_ENABLE_PROJECTS="clang;lld" \
+            -DLLVM_TABLEGEN="$HOST_LLVM/llvm-tblgen" \
+            -DCLANG_TABLEGEN="$HOST_LLVM/clang-tblgen" \
+            -DLLVM_BUILD_LLVM_DYLIB=ON \
+            -DLLVM_LINK_LLVM_DYLIB=ON \
+            -DLLVM_INCLUDE_TESTS=OFF \
+            -DLLVM_INCLUDE_EXAMPLES=OFF \
+            -DLLVM_INCLUDE_BENCHMARKS=OFF \
+            -DLLVM_ENABLE_BINDINGS=OFF \
+            -DLLVM_ENABLE_BACKTRACES=OFF \
+            -DLLVM_ENABLE_TERMINFO=OFF \
+            -DLLVM_ENABLE_LIBXML2=OFF \
+            -DLLVM_ENABLE_ZSTD=OFF \
+            -DCMAKE_C_FLAGS="-target arm64-apple-ios15.0" \
+            -DCMAKE_CXX_FLAGS="-target arm64-apple-ios15.0"
+
+          DESTDIR="$PWD/stage" ninja -C build-ios install-clang install-lld install-LLVM install-clang-resource-headers
+
+      - name: Ad-hoc sign binaries & dylibs with ldid
+        run: |
+          ln -sf ld64.lld stage/var/jb/usr/local/bin/lld
+          find stage -type f \( -perm +111 -o -name "*.dylib" \) -exec ldid -S {} \;
+          tar -czf llvm-18.1.8-ios-arm64-rootless.tar.gz -C stage var/jb/usr/local
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: llvm-18.1.8-ios-arm64
+          path: llvm-18.1.8-ios-arm64-rootless.tar.gz
