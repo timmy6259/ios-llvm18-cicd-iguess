@@ -1,6 +1,9 @@
 name: Build LLVM 18 (Clang + LLD) for Rootless iOS
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
 
 jobs:
@@ -17,6 +20,21 @@ jobs:
           tar -xf llvm.tar.xz
           mv llvm-project-18.1.8.src llvm-src
 
+      - name: Create rootless entitlements plist
+        run: |
+          cat <<'EOF' > entitlements.plist
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>platform-application</key>
+            <true/>
+            <key>com.apple.private.security.no-container</key>
+            <true/>
+          </dict>
+          </plist>
+          EOF
+
       - name: Configure & Cross-Compile for arm64-apple-ios
         run: |
           SDK_PATH=$(xcrun --sdk iphoneos --show-sdk-path)
@@ -29,6 +47,7 @@ jobs:
             -DCMAKE_OSX_SYSROOT="$SDK_PATH" \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
             -DCMAKE_MACOSX_BUNDLE=OFF \
+            -DCMAKE_INSTALL_BUNDLEDIR=bin \
             -DCMAKE_INSTALL_PREFIX=/var/jb/usr/local \
             -DLLVM_DEFAULT_TARGET_TRIPLE=arm64-apple-ios15.0 \
             -DLLVM_TARGETS_TO_BUILD="AArch64" \
@@ -47,11 +66,17 @@ jobs:
             -DLLVM_ENABLE_ZSTD=OFF
 
           DESTDIR="$PWD/stage" ninja -C build-ios install-clang install-lld install-LLVM install-clang-resource-headers
+          rm -rf build-ios llvm-src llvm.tar.xz
 
-      - name: Ad-hoc sign binaries & dylibs with ldid
+      - name: Linker symlinks, signing & packaging
         run: |
-          ln -sf ld64.lld stage/var/jb/usr/local/bin/lld
-          find stage -type f \( -perm +111 -o -name "*.dylib" \) -exec ldid -S {} \;
+          BIN_DIR="stage/var/jb/usr/local/bin"
+          if [ -f "$BIN_DIR/ld64.lld" ]; then
+            ln -sf ld64.lld "$BIN_DIR/lld"
+            ln -sf ld64.lld "$BIN_DIR/ld"
+          fi
+
+          find stage -type f \( -perm -111 -o -name "*.dylib" \) -exec ldid -Sentitlements.plist {} \;
           tar -czf llvm-18.1.8-ios-arm64-rootless.tar.gz -C stage var/jb/usr/local
 
       - name: Upload artifact
