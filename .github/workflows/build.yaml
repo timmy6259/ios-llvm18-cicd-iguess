@@ -42,12 +42,11 @@ jobs:
 
           cmake -S llvm-src/llvm -B build-ios -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_SYSTEM_NAME=Darwin \
             -DCMAKE_OSX_ARCHITECTURES=arm64 \
             -DCMAKE_OSX_SYSROOT="$SDK_PATH" \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
             -DCMAKE_MACOSX_BUNDLE=OFF \
-            -DCMAKE_INSTALL_BUNDLEDIR=bin \
             -DCMAKE_INSTALL_PREFIX=/var/jb/usr/local \
             -DLLVM_DEFAULT_TARGET_TRIPLE=arm64-apple-ios15.0 \
             -DLLVM_TARGETS_TO_BUILD="AArch64" \
@@ -63,7 +62,15 @@ jobs:
             -DLLVM_ENABLE_BACKTRACES=OFF \
             -DLLVM_ENABLE_TERMINFO=OFF \
             -DLLVM_ENABLE_LIBXML2=OFF \
-            -DLLVM_ENABLE_ZSTD=OFF
+            -DLLVM_ENABLE_ZSTD=OFF \
+            -DCMAKE_C_FLAGS="-target arm64-apple-ios15.0" \
+            -DCMAKE_CXX_FLAGS="-target arm64-apple-ios15.0"
+
+          # Fail fast if ELF linker flags crept into Ninja rules
+          if grep -q -- "--version-script" build-ios/build.ninja; then
+            echo "ERROR: ELF linker flags detected in build.ninja"
+            exit 1
+          fi
 
           DESTDIR="$PWD/stage" ninja -C build-ios install-clang install-lld install-LLVM install-clang-resource-headers
           rm -rf build-ios llvm-src llvm.tar.xz
